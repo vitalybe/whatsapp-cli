@@ -598,8 +598,16 @@ func (w *mediaDownloadWorker) Stop() {
 }
 
 // Sync connects to WhatsApp and continuously syncs messages to the database
-func (a *App) Sync(ctx context.Context) string {
+// Sync streams messages until interrupted. With exitWhenSynced it instead stops
+// on its own once the server says it has finished sending everything missed
+// while offline - the `<ib><offline>` node that whatsmeow surfaces as
+// OfflineSyncCompleted. That is an actual completion signal, so a scheduled
+// caller can wait for it rather than guessing from a timer how long "caught up"
+// takes.
+func (a *App) Sync(ctx context.Context, exitWhenSynced bool) string {
 	messageCount := 0
+	caughtUp := make(chan struct{})
+	var caughtUpOnce sync.Once
 
 	version := a.version
 	if strings.TrimSpace(version) == "" {
@@ -801,6 +809,13 @@ func (a *App) Sync(ctx context.Context) string {
 			}
 			fmt.Fprintf(os.Stderr, "\r💬 Synced %d messages...", messageCount)
 
+		case *events.OfflineSyncPreview:
+			fmt.Fprintf(os.Stderr, "\n📥 Server is sending %d missed events (%d messages)...\n", v.Total, v.Messages)
+
+		case *events.OfflineSyncCompleted:
+			fmt.Fprintf(os.Stderr, "\n✓ Caught up - server finished sending %d missed events\n", v.Count)
+			caughtUpOnce.Do(func() { close(caughtUp) })
+
 		case *events.Connected:
 			fmt.Fprintln(os.Stderr, "\n✓ Connected to WhatsApp")
 			fmt.Fprintln(os.Stderr, "🔄 Listening for messages... (Press Ctrl+C to stop)")
@@ -816,8 +831,24 @@ func (a *App) Sync(ctx context.Context) string {
 		return output.Error(err)
 	}
 
-	// Wait for context cancellation (Ctrl+C)
-	<-ctx.Done()
+	// Wait for Ctrl+C, or - when asked - for the server to say it is done.
+	if exitWhenSynced {
+		select {
+		case <-caughtUp:
+			// Messages in the offline batch are dispatched as their own events,
+			// and nothing guarantees every one of those handlers has returned by
+			// the time the `offline` node is processed. A short grace lets the
+			// last writes land; without it a run can drop the tail of its own
+			// batch, which is the kind of loss nothing downstream would notice.
+			select {
+			case <-time.After(2 * time.Second):
+			case <-ctx.Done():
+			}
+		case <-ctx.Done():
+		}
+	} else {
+		<-ctx.Done()
+	}
 
 	fmt.Fprintf(os.Stderr, "\n\n✓ Sync completed. Total messages synced: %d\n", messageCount)
 

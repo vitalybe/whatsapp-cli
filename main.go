@@ -190,7 +190,11 @@ func main() {
 		result = app.Auth(ctx)
 
 	case "sync":
-		result = app.Sync(ctx)
+		syncCmd := flag.NewFlagSet("sync", flag.ExitOnError)
+		exitWhenSynced := syncCmd.Bool("exit-when-synced", false,
+			"stop once the server reports it has sent everything missed while offline, instead of running until interrupted")
+		_ = syncCmd.Parse(args[1:])
+		result = app.Sync(ctx, *exitWhenSynced)
 
 	case "messages":
 		subcommand := requireSubcommand(args, "messages", []string{"list", "search"})

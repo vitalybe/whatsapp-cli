@@ -345,8 +345,10 @@ func (w *WAClient) DownloadMediaToFile(ctx context.Context, req types.MediaDownl
 		}
 	}()
 
-	// whatsmeow dropped the fileLength parameter and added allowNoHash before file
-	// (2026-07 API change). We always have hashes here, so allowNoHash stays false.
+	// whatsmeow dropped the fileLength argument; the expected size now comes from
+	// the media connection rather than being passed in, so req.FileLength is no
+	// longer plumbed through here. allowNoHash stays false - these downloads all
+	// carry a file hash, and skipping the check is only for path-only downloads.
 	if err := w.client.DownloadMediaWithPathToFile(ctx, req.DirectPath, req.FileEncSHA256, req.FileSHA256, req.MediaKey, mediaType, "", false, tmpFile); err != nil {
 		return 0, err
 	}
